@@ -65,6 +65,20 @@ def profile_with_load(run: Coroutine[None, None, tuple[list[float], dict]], pars
     print(f"Report saved to {args.report}")
 
 
+def run_profile(work, out) -> None:
+    try:
+        work()
+        windows_path = to_windows_path(out)
+        if windows_path is not None:
+            print(f"Windows path: {windows_path}")
+    except ProfilerError as e:
+        print(f"Error during profiling: {e}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Unexpected error during profiling: {e}")
+        sys.exit(1)
+
+
 def positive_int(value: str) -> int:
     number = int(value)
     if number <= 0:
@@ -143,7 +157,7 @@ def main():
         duration = args.duration
         out = args.out
 
-        try:
+        def work():
             if args.url is None:
                 print(f"Profiling Python process {pid} for {duration} seconds...")
                 record_pyspy(pid, duration, out)
@@ -151,37 +165,21 @@ def main():
             else:
                 ensure_sudo()
                 profile_with_load(record_with_load(lambda: record_pyspy(pid, duration, out), args.url, args.rps, duration), pyspy_hotspots, sampler="py-spy", args=args)
-            windows_path = to_windows_path(out)
-            if windows_path is not None:
-                print(f"Windows path: {windows_path}")
-        except ProfilerError as e:
-            print(f"Error during profiling: {e}")
-            sys.exit(1)
-        except Exception as e:
-            print(f"Unexpected error during profiling: {e}")
-            sys.exit(1)
+        run_profile(work, out)
     elif args.command == "profile" and args.target == "node":
         mode = args.mode
         duration = args.duration
         out = args.out
         target_command = args.target_command
 
-        try:
+        def work():
             if args.url is None:
                 print(f"Profiling Node.js process for {duration} seconds...")
                 record_clinicjs(command=target_command, duration=duration, output_path=out, mode=mode)
                 print(f"Profiling completed. Data saved to {out}")
             else:
                 profile_with_load(record_clinic_with_load(target_command, out, args.url, args.rps, duration), clinic_hotspots, sampler="clinic", args=args)
-            windows_path = to_windows_path(out)
-            if windows_path is not None:
-                print(f"Windows path: {windows_path}")
-        except ProfilerError as e:
-            print(f"Error during profiling: {e}")
-            sys.exit(1)
-        except Exception as e:
-            print(f"Unexpected error during profiling: {e}")
-            sys.exit(1)
+        run_profile(work, out)
     elif args.command == "report":
         try:
             report = load_report(args.path)
