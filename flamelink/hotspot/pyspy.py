@@ -1,7 +1,8 @@
 import re
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 
-from collections import defaultdict, Counter
+from flamelink.hotspot.common import rank, to_pct_rows
 
 # inferno's flamegraph attributes (fg:x, fg:w) live in this namespace
 FG_NS = '{http://github.com/jonhoo/inferno}'
@@ -57,6 +58,12 @@ def parse_frames(svg_path: str) -> list[dict]:
     return frames
 
 
+def pyspy_node_info(node):
+    key = (node["name"], node["file"], node["line"])
+    children = node.get("children", [])
+    return key, node["width"] - sum(child["width"] for child in children), node["width"], children
+
+
 def rank_hotspots(frames: list[dict]) -> list[dict]:
     levels = defaultdict(list)
     for frame in frames:
@@ -90,37 +97,8 @@ def rank_hotspots(frames: list[dict]) -> list[dict]:
     if not depth_ordering:
         return []
 
-    self_times = Counter()
-    total_times = Counter()
-
     roots = depth_ordering[0][1]
-    stack = [(root, frozenset()) for root in roots]
-
-    while stack:
-        frame, keys_above = stack.pop()
-        key = (frame['name'], frame['file'], frame['line'])
-        children = frame.get('children', [])
-
-        self_times[key] += frame['width'] - sum(child['width'] for child in children)
-
-        if key not in keys_above:
-            total_times[key] += frame['width']
-
-        child_keys_above = keys_above | {key}
-        for child in children:
-            stack.append((child, child_keys_above))
-
-    sorted_frames = sorted(self_times.items(), key=lambda item: item[1], reverse=True)
-    sorted_frames = [
-        {
-            'name': name,
-            'file': file,
-            'line': line,
-            'self_time': self_time,
-            'total_time': total_times[(name, file, line)]
-        }
-        for (name, file, line), self_time in sorted_frames
-    ]
+    sorted_frames = rank(roots, pyspy_node_info)
     return sorted_frames
 
 
@@ -139,16 +117,5 @@ def pyspy_hotspots(svg_path: str) -> list[dict]:
     if samples == 0:
         raise ValueError(f"{svg_path!r} has 0 samples in its 'all' root frame")
 
-    hotspot_rows = []
-    for row in rows:
-        if row is root_row:
-            continue
-        hotspot_rows.append({
-            'fn': row['name'],
-            'file': row['file'],
-            'line': row['line'],
-            'self_pct': round(100 * row['self_time'] / samples, 2),
-            'total_pct': round(100 * row['total_time'] / samples, 2)
-        })
-
+    hotspot_rows = to_pct_rows([row for row in rows if row is not root_row], samples)
     return hotspot_rows

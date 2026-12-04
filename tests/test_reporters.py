@@ -4,6 +4,7 @@ import pytest
 from jsonschema import Draft202012Validator, ValidationError
 
 from flamelink.hotspot import pyspy_hotspots, clinic_hotspots
+from flamelink.hotspot.common import to_pct_rows
 from flamelink.report import build_report, load_report, ReportError, SCHEMA
 
 # format_checker makes "format": "date-time" on timestamp an actual check (needs rfc3339-validator)
@@ -205,6 +206,15 @@ def test_clinic_hotspots_tie_order(tmp_path):
         {"fn": "beta",  "file": "./utils.js", "line": 5, "self_pct": 50.0, "total_pct": 50.0},
         {"fn": "alpha", "file": "./utils.js", "line": 1, "self_pct": 50.0, "total_pct": 50.0},
         {"fn": "(anonymous)", "file": "./server.js", "line": 7, "self_pct": 0.0, "total_pct": 100.0},
+    ]
+
+
+def test_to_pct_rows_rounds_to_two_decimals():
+    # Every fixture above gives whole-number percentages, which round the same at any precision.
+    # 1/3 and 2/3 don't, so this is what actually pins 2 decimals (and 66.666... rounding up).
+    rows = [{"name": "fib", "file": "app.py", "line": 1, "self_time": 1, "total_time": 2}]
+    assert to_pct_rows(rows, 3) == [
+        {"fn": "fib", "file": "app.py", "line": 1, "self_pct": 33.33, "total_pct": 66.67}
     ]
 
 

@@ -1,6 +1,6 @@
 import json
 
-from collections import Counter
+from flamelink.hotspot.common import rank, to_pct_rows
 
 
 def read_clinic_report(html_path: str) -> str:
@@ -45,29 +45,16 @@ def parse_clinic_report(html_path: str) -> dict:
     raise ValueError("Could not parse the merged data in the clinic report.")
 
 
+def clinic_node_info(node):
+    key = (node["functionName"], node["fileName"], node["lineNumber"])
+    children = node.get("children", [])
+    return key, node["onStackTop"]["base"], node["value"], children
+
+
 def rank_clinic_hotspots(root: dict) -> list[dict]:
-    self_times = Counter()
-    total_times = Counter()
     # The root is a container, not a function, so the walk starts at its children
-    stack = [(child, frozenset()) for child in root.get("children", [])]
-    while stack:
-        node, keys_above = stack.pop()
-        key = (node["functionName"], node["fileName"], node["lineNumber"])
-        children = node.get("children", [])
-        self_times[key] += node["onStackTop"]["base"]
-        if key not in keys_above:
-            total_times[key] += node["value"]
-        stack.extend([(child, keys_above | {key}) for child in children])
-    
-    sorted_frames = sorted(self_times.items(), key=lambda item: item[1], reverse=True)
-    sorted_frames = [
-        {
-            'name': name,
-            'file': file,
-            'line': line,
-            'self_time': self_time,
-            'total_time': total_times[(name, file, line)]
-        } for (name, file, line), self_time in sorted_frames]
+    roots = root.get("children", [])
+    sorted_frames = rank(roots, clinic_node_info)
     return sorted_frames
 
 
@@ -78,14 +65,5 @@ def clinic_hotspots(html_path: str) -> list[dict]:
     if samples == 0:
         raise ValueError(f"{html_path!r} has 0 samples in its root frame")
 
-    hotspot_rows = []
-    for row in rows:
-        hotspot_rows.append({
-            'fn': row['name'],
-            'file': row['file'],
-            'line': row['line'],
-            'self_pct': round(100 * row['self_time'] / samples, 2),
-            'total_pct': round(100 * row['total_time'] / samples, 2),
-        })
-
+    hotspot_rows = to_pct_rows(rows, samples)
     return hotspot_rows
