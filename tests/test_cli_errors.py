@@ -570,3 +570,48 @@ def test_profile_python_with_url_invalid_report_is_not_written(monkeypatch, caps
     assert "Unexpected error" not in out
     assert svg_path.read_text(encoding="utf-8") == PYSPY_SVG  # The profile is kept
     assert not report_path.exists()
+
+
+PYTHON_ARGV = ["flamelink", "profile", "python", "--pid", "1234", "--duration", "1", "--out", "output.svg"]
+NODE_ARGV = ["flamelink", "profile", "node", "--out", "output.html", "--", "node", "app.js"]
+
+
+def run_profile_with_windows_path(monkeypatch, capsys, argv, windows_path):
+    # Fakes both profilers (only one is used per argv) and the WSL path lookup.
+    # Returns stdout and the paths to_windows_path was asked about.
+    asked = []
+
+    def fake_to_windows_path(path):
+        asked.append(path)
+        return windows_path
+
+    monkeypatch.setattr(cli, "record_pyspy", lambda pid, duration, output_path: None)
+    monkeypatch.setattr(cli, "record_clinicjs", lambda command, duration, output_path, mode: None)
+    monkeypatch.setattr(cli, "to_windows_path", fake_to_windows_path)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    cli.main()  # Should return normally, no SystemExit
+    return capsys.readouterr().out, asked
+
+
+def test_profile_python_prints_windows_path(monkeypatch, capsys):
+    out, asked = run_profile_with_windows_path(monkeypatch, capsys, PYTHON_ARGV, r"C:\fake\output.svg")
+    assert asked == ["output.svg"]
+    assert out.count(r"Windows path: C:\fake\output.svg") == 1
+
+
+def test_profile_node_prints_windows_path(monkeypatch, capsys):
+    out, asked = run_profile_with_windows_path(monkeypatch, capsys, NODE_ARGV, r"C:\fake\output.html")
+    assert asked == ["output.html"]
+    assert out.count(r"Windows path: C:\fake\output.html") == 1
+
+
+def test_profile_python_no_windows_path_outside_wsl(monkeypatch, capsys):
+    # Outside WSL to_windows_path returns None, and no "Windows path: None" line may appear
+    out, _ = run_profile_with_windows_path(monkeypatch, capsys, PYTHON_ARGV, None)
+    assert "Windows path" not in out
+
+
+def test_profile_node_no_windows_path_outside_wsl(monkeypatch, capsys):
+    out, _ = run_profile_with_windows_path(monkeypatch, capsys, NODE_ARGV, None)
+    assert "Windows path" not in out

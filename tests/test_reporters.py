@@ -65,6 +65,35 @@ CLINIC_HTML = """\
 """
 
 
+# 4 samples: all -> main -> {alpha, beta}, siblings with equal self time (a tie).
+# The walk pushes children in list order and pops from the end, so beta is reached
+# first, and sorted() keeps ties in the order they were first counted: beta, then alpha.
+# Alphabetical order would give alpha first, so the test also catches a name tie-break.
+PYSPY_TIE_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fg="http://github.com/jonhoo/inferno">
+    <g><title>all (4 samples, 100%)</title><rect x="0%" y="0" width="100%" fg:x="0" fg:w="4"/></g>
+    <g><title>main (app.py:1) (4 samples, 100.00%)</title><rect x="0%" y="16" width="100%" fg:x="0" fg:w="4"/></g>
+    <g><title>alpha (app.py:3) (2 samples, 50.00%)</title><rect x="0%" y="32" width="50%" fg:x="0" fg:w="2"/></g>
+    <g><title>beta (app.py:7) (2 samples, 50.00%)</title><rect x="50%" y="32" width="50%" fg:x="2" fg:w="2"/></g>
+</svg>
+"""
+
+# Same tie for clinic: root -> (anonymous) -> {alpha, beta}, 2 samples each
+CLINIC_TIE_HTML = """\
+<html><script>var data = {"merged":{
+  "value": 4, "onStackTop": {"base": 0}, "children": [
+    {"functionName": "(anonymous)", "fileName": "./server.js", "lineNumber": 7,
+     "value": 4, "onStackTop": {"base": 0}, "children": [
+      {"functionName": "alpha", "fileName": "./utils.js", "lineNumber": 1,
+       "value": 2, "onStackTop": {"base": 2}, "children": []},
+      {"functionName": "beta", "fileName": "./utils.js", "lineNumber": 5,
+       "value": 2, "onStackTop": {"base": 2}, "children": []}
+    ]}
+  ]
+}}</script></html>
+"""
+
+
 def validate_report(report):
     REPORT_VALIDATOR.validate(report)  # Raises ValidationError if invalid
 
@@ -154,6 +183,29 @@ def test_clinic_hotspots_small_tree(tmp_path):
         {"fn": "(anonymous)", "file": "./server.js", "line": 7, "self_pct": 0.0, "total_pct": 100.0},
     ]
     validate_hotspots(hotspots)
+
+
+def test_pyspy_hotspots_tie_order(tmp_path):
+    # Pins today's order for equal self time, so restructuring the walk can't silently reorder rows
+    svg_path = tmp_path / "profile.svg"
+    svg_path.write_text(PYSPY_TIE_SVG)
+
+    assert pyspy_hotspots(str(svg_path)) == [
+        {"fn": "beta",  "file": "app.py", "line": 7, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "alpha", "file": "app.py", "line": 3, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "main",  "file": "app.py", "line": 1, "self_pct": 0.0,  "total_pct": 100.0},
+    ]
+
+
+def test_clinic_hotspots_tie_order(tmp_path):
+    html_path = tmp_path / "report.html"
+    html_path.write_text(CLINIC_TIE_HTML)
+
+    assert clinic_hotspots(str(html_path)) == [
+        {"fn": "beta",  "file": "./utils.js", "line": 5, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "alpha", "file": "./utils.js", "line": 1, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "(anonymous)", "file": "./server.js", "line": 7, "self_pct": 0.0, "total_pct": 100.0},
+    ]
 
 
 def test_build_report_load_only():
