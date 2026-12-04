@@ -4,6 +4,7 @@ import pytest
 from jsonschema import Draft202012Validator, ValidationError
 
 from flamelink.hotspot import pyspy_hotspots, clinic_hotspots
+from flamelink.hotspot.common import to_pct_rows
 from flamelink.report import build_report, load_report, ReportError, SCHEMA
 
 # format_checker makes "format": "date-time" on timestamp an actual check (needs rfc3339-validator)
@@ -59,6 +60,35 @@ CLINIC_HTML = """\
         {"functionName": "syscall", "fileName": null, "lineNumber": null,
          "value": 1, "onStackTop": {"base": 1}, "children": []}
       ]}
+    ]}
+  ]
+}}</script></html>
+"""
+
+
+# 4 samples: all -> main -> {alpha, beta}, siblings with equal self time (a tie).
+# The walk pushes children in list order and pops from the end, so beta is reached
+# first, and sorted() keeps ties in the order they were first counted: beta, then alpha.
+# Alphabetical order would give alpha first, so the test also catches a name tie-break.
+PYSPY_TIE_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fg="http://github.com/jonhoo/inferno">
+    <g><title>all (4 samples, 100%)</title><rect x="0%" y="0" width="100%" fg:x="0" fg:w="4"/></g>
+    <g><title>main (app.py:1) (4 samples, 100.00%)</title><rect x="0%" y="16" width="100%" fg:x="0" fg:w="4"/></g>
+    <g><title>alpha (app.py:3) (2 samples, 50.00%)</title><rect x="0%" y="32" width="50%" fg:x="0" fg:w="2"/></g>
+    <g><title>beta (app.py:7) (2 samples, 50.00%)</title><rect x="50%" y="32" width="50%" fg:x="2" fg:w="2"/></g>
+</svg>
+"""
+
+# Same tie for clinic: root -> (anonymous) -> {alpha, beta}, 2 samples each
+CLINIC_TIE_HTML = """\
+<html><script>var data = {"merged":{
+  "value": 4, "onStackTop": {"base": 0}, "children": [
+    {"functionName": "(anonymous)", "fileName": "./server.js", "lineNumber": 7,
+     "value": 4, "onStackTop": {"base": 0}, "children": [
+      {"functionName": "alpha", "fileName": "./utils.js", "lineNumber": 1,
+       "value": 2, "onStackTop": {"base": 2}, "children": []},
+      {"functionName": "beta", "fileName": "./utils.js", "lineNumber": 5,
+       "value": 2, "onStackTop": {"base": 2}, "children": []}
     ]}
   ]
 }}</script></html>
@@ -154,6 +184,38 @@ def test_clinic_hotspots_small_tree(tmp_path):
         {"fn": "(anonymous)", "file": "./server.js", "line": 7, "self_pct": 0.0, "total_pct": 100.0},
     ]
     validate_hotspots(hotspots)
+
+
+def test_pyspy_hotspots_tie_order(tmp_path):
+    # Pins today's order for equal self time, so restructuring the walk can't silently reorder rows
+    svg_path = tmp_path / "profile.svg"
+    svg_path.write_text(PYSPY_TIE_SVG)
+
+    assert pyspy_hotspots(str(svg_path)) == [
+        {"fn": "beta",  "file": "app.py", "line": 7, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "alpha", "file": "app.py", "line": 3, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "main",  "file": "app.py", "line": 1, "self_pct": 0.0,  "total_pct": 100.0},
+    ]
+
+
+def test_clinic_hotspots_tie_order(tmp_path):
+    html_path = tmp_path / "report.html"
+    html_path.write_text(CLINIC_TIE_HTML)
+
+    assert clinic_hotspots(str(html_path)) == [
+        {"fn": "beta",  "file": "./utils.js", "line": 5, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "alpha", "file": "./utils.js", "line": 1, "self_pct": 50.0, "total_pct": 50.0},
+        {"fn": "(anonymous)", "file": "./server.js", "line": 7, "self_pct": 0.0, "total_pct": 100.0},
+    ]
+
+
+def test_to_pct_rows_rounds_to_two_decimals():
+    # Every fixture above gives whole-number percentages, which round the same at any precision.
+    # 1/3 and 2/3 don't, so this is what actually pins 2 decimals (and 66.666... rounding up).
+    rows = [{"name": "fib", "file": "app.py", "line": 1, "self_time": 1, "total_time": 2}]
+    assert to_pct_rows(rows, 3) == [
+        {"fn": "fib", "file": "app.py", "line": 1, "self_pct": 33.33, "total_pct": 66.67}
+    ]
 
 
 def test_build_report_load_only():
